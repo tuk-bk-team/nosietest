@@ -1,4 +1,4 @@
-## 진행 상황 (2026-10-06 기준)
+## 진행 상황 (2026-11-17 기준)
 
 ### ✅ 완료
 
@@ -12,6 +12,37 @@
   - 초기 e2-medium(4GB RAM)에서는 PhotoGuard 연산 중 OOM(메모리 부족)으로 서버가 죽는 문제 발생 → 머신 사양 업그레이드로 해결
 - **전이성(transferability) 검증**: `deepface`로 공격에 사용하지 않은 모델(VGG-Face, ArcFace, SFace)에 대해 교차 검증
   - 결과: SFace는 방어 성공, VGG-Face/ArcFace는 방어 실패 → 유사 아키텍처(FaceNet 계열) 안에서는 전이가 잘 되지만, 이종 아키텍처로는 전이성이 제한적이라는 한계 확인
+
+### 🔬 Phase 8: 저주파 공격 최적화 실험 (NEW)
+
+**목표**: Phase 6-7의 저주파 공격을 최적화하여 VGG-Face 우회 + 가시적 품질 유지하는 파라미터 찾기
+
+**실험 구성** (`backend/phase8_experiments/`):
+- **Phase 8A**: Epsilon 스윕 (0.5~1.2) - C&W 고주파 공격 비교
+  - 결과: FaceNet 우회 성공 (PSNR 24.37 dB, 노이즈 보임)
+- **Phase 8B**: 색공간 비교 (RGB vs YUV vs HSV) - 저주파 특성 분석
+  - 결과: RGB에서 FaceNet 2/3 우회, YUV/HSV 형식 호환성 문제
+- **Phase 8D**: 파라미터 미세조정 - VGG-Face 우회 가능 조합 탐색
+  - 결과: epsilon 0.35, steps 250 최고 성능 (PSNR 26.85 dB, 여전히 VGG 실패)
+- **Phase 9**: 시각 비교 - 사용자 육안 최적화
+  - 결과: 파일명에 파라미터 표시하여 직접 비교 가능
+- **Phase 6 정확 재현**: 프레젠테이션 기준 (epsilon 0.6, steps 300)
+  - 결과: VGG-Face 우회 ✓, PSNR 44.64 dB (깔끔함) ← 최적 설정
+
+**핵심 발견**:
+- **고주파 vs 저주파 특성 분리**:
+  - High-Frequency: FaceNet 우회 ✓, PSNR 낮음 (24-27 dB), 노이즈 보임
+  - Low-Frequency: VGG-Face 우회 ✓, PSNR 높음 (44.64 dB), 거의 안 보임
+- **파라미터 효과**:
+  - epsilon: 클수록 공격 강함, PSNR 낮음
+  - steps: 많을수록 공격 강함, 수렴 가능
+  - c_constant: 5.0이 최적 (깔끔함 + 효과)
+  - lr: 0.1이 적절 (C&W)
+- **미해결 과제**: 
+  - 모든 모델 동시 우회 불가 (Trade-off 존재)
+  - VGG-Face + 깔끔함의 완벽한 조합 아직 미발견
+
+**상세 문서**: [`PHASE8_EXPERIMENTS.md`](./PHASE8_EXPERIMENTS.md)
 
 ### 🔲 진행 예정 / 남은 작업
 
