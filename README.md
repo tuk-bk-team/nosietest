@@ -12,6 +12,8 @@
 | `yongwook/` | 이용욱 작업 폴더 |
 | `jaeyoung/` | 윤재영 작업 폴더 |
 | `geonseok/` | 박건석 작업 폴더 |
+| `yuha/` | 진유하 작업 폴더 |
+| `common/` | 팀 공용 코드 (검증이 끝난 서비스 코드와 공통 평가 스크립트) |
 
 예전 README와 실험 기록은 `archive/2026-11_yongwook/README.md`, `archive/2026-11_yongwook/PHASE8_EXPERIMENTS.md`에 있습니다.
 
