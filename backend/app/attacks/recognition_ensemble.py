@@ -93,6 +93,99 @@ def ensemble_cosine_loss(
     return total_loss, per_model_cos
 
 
+def ensemble_angular_loss(
+    face_tensor: torch.Tensor,
+    original_embeddings: List[torch.Tensor],
+    face_models: List[FaceModel],
+    gaussian_kernel: Optional[torch.Tensor] = None,
+) -> Tuple[torch.Tensor, dict]:
+    """
+    ArcFace 공략용 "각도 기반" 손실 함수.
+
+    ArcFace가 각도(angle) 공간에서 Angular Margin으로 보호하므로,
+    우리도 같은 메트릭으로 공격합니다: 각도를 최대화 = 다른 사람처럼 보이게.
+
+    수학:
+      각도 = arccos(cos_similarity)
+      loss = -각도  (각도를 최대화하려면 loss를 최소화)
+
+    반환값: (총 손실 텐서, {모델이름: 현재 코사인 유사도} 딕셔너리)
+    """
+    total_loss = 0.0
+    per_model_cos = {}
+
+    face_blurred = gaussian_blur_image(face_tensor, gaussian_kernel) if gaussian_kernel is not None else None
+
+    for fm, orig_emb in zip(face_models, original_embeddings):
+        adv_emb = F.normalize(fm.model(face_tensor), dim=1)
+        cos_sharp = (orig_emb * adv_emb).sum(dim=1)
+        per_model_cos[fm.name] = cos_sharp.item()
+
+        # 각도로 변환 (cos에서 radians로)
+        # clamp는 수치 안정성을 위함 (arccos 입력 범위: [-1, 1])
+        cos_clamped = torch.clamp(cos_sharp, -1.0, 1.0)
+        angle_sharp = torch.acos(cos_clamped)
+
+        # 각도를 최대화 = loss를 최소화
+        step_loss = -angle_sharp.sum()
+
+        if face_blurred is not None:
+            adv_emb_blur = F.normalize(fm.model(face_blurred), dim=1)
+            cos_blur = (orig_emb * adv_emb_blur).sum(dim=1)
+            cos_blur_clamped = torch.clamp(cos_blur, -1.0, 1.0)
+            angle_blur = torch.acos(cos_blur_clamped)
+            step_loss = step_loss - angle_blur.sum()
+
+        total_loss = total_loss + step_loss
+
+    return total_loss, per_model_cos
+
+
+def ensemble_feature_distance_loss(
+    face_tensor: torch.Tensor,
+    original_embeddings: List[torch.Tensor],
+    face_models: List[FaceModel],
+    gaussian_kernel: Optional[torch.Tensor] = None,
+) -> Tuple[torch.Tensor, dict]:
+    """
+    LowKey 논문과 같은 방식: 코사인 유사도 대신 "특징 공간에서의 L2 거리"를
+    직접 키웁니다 (논문의 loss = feature distance - LPIPS 중 feature distance 항).
+
+    ensemble_cosine_loss()와 입출력 형태는 완전히 동일합니다 - combined.py
+    쪽에서 loss_type 설정에 따라 둘 중 하나를 골라 쓸 수 있게 맞춰둔 것뿐입니다.
+    반환하는 total_loss는 "음수 거리의 합"입니다 - 바깥 루프가 항상 loss를
+    최소화하는 방향으로 동작하므로, 이렇게 해야 거리가 최대화(=공격 성공
+    방향)됩니다.
+
+    반환값의 per_model_cos 딕셔너리는 (L2 거리가 아니라) 여전히 코사인
+    유사도로 채워서 돌려줍니다 - 로그/조기종료(target_cosine) 쪽 코드가
+    전부 코사인 유사도 기준으로 짜여 있어서, 손실 함수만 바꿔도 나머지
+    파이프라인을 그대로 재사용할 수 있게 하기 위함입니다.
+    """
+    total_loss = 0.0
+    per_model_cos = {}
+
+    face_blurred = gaussian_blur_image(face_tensor, gaussian_kernel) if gaussian_kernel is not None else None
+
+    for fm, orig_emb in zip(face_models, original_embeddings):
+        adv_emb = F.normalize(fm.model(face_tensor), dim=1)
+        cos_sharp = (orig_emb * adv_emb).sum(dim=1)
+        per_model_cos[fm.name] = cos_sharp.item()  # 로그 표시/조기종료 판단용 (해석하기 쉬운 코사인 유지)
+
+        # 임베딩이 이미 L2 정규화돼 있으므로, 이 거리가 클수록 "다른 사람"에 가까워집니다.
+        dist_sharp = torch.norm(orig_emb - adv_emb, p=2, dim=1)
+        step_loss = -dist_sharp.sum()  # 거리를 최대화 = loss는 최소화
+
+        if face_blurred is not None:
+            adv_emb_blur = F.normalize(fm.model(face_blurred), dim=1)
+            dist_blur = torch.norm(orig_emb - adv_emb_blur, p=2, dim=1)
+            step_loss = step_loss - dist_blur.sum()
+
+        total_loss = total_loss + step_loss
+
+    return total_loss, per_model_cos
+
+
 def craft_adversarial_face_ensemble(
     face_tensor: torch.Tensor,
     face_models: List[FaceModel],

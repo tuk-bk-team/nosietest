@@ -4,7 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 
 // 백엔드(FastAPI) 주소. GCP VM에 올려서 돌리는 걸 기준으로 합니다.
 // (로컬에서 backend/ 를 직접 띄워서 쓰려면 아래 줄을 "http://localhost:8000"으로 바꾸면 됩니다.)
-const BACKEND_URL = "http://35.238.45.143:8000";
+const BACKEND_URL = "http://localhost:8000";
+
+// 단계별 스냅샷을 찍을 기본 스텝들 (쉼표로 구분한 문자열로 서버에 그대로 보냅니다).
+const DEFAULT_SNAPSHOT_STEPS = "5,10,15,20,25,30";
 
 type HealthState = {
   status: "checking" | "online" | "offline";
@@ -20,11 +23,21 @@ type ProtectMetrics = {
   photoguard_latent_distance: number | null;
   psnr: number;
   ssim: number;
+  loss_type?: string;
+  lpips_used?: boolean;
+  lpips_distance?: number | null;
+};
+
+type Snapshot = {
+  step: number;
+  image_base64: string;
+  face_cosine: Record<string, number>;
 };
 
 type ProtectResponse = {
   protected_image_base64: string;
   metrics: ProtectMetrics;
+  snapshots: Snapshot[];
   warnings: string[];
   elapsed_seconds: number;
 };
@@ -44,6 +57,10 @@ export default function FullProtectPage() {
   const [epsilon, setEpsilon] = useState(0.04);
   const [steps, setSteps] = useState(30);
   const [usePhotoguard, setUsePhotoguard] = useState(true);
+
+  // 단계별 섭동 미리보기(스냅샷) 관련 옵션
+  const [snapshotSteps, setSnapshotSteps] = useState(DEFAULT_SNAPSHOT_STEPS);
+  const [showAllSteps, setShowAllSteps] = useState(true); // true면 조기종료 끄고 steps를 끝까지 채움
 
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +124,10 @@ export default function FullProtectPage() {
       form.append("epsilon", String(epsilon));
       form.append("steps", String(steps));
       form.append("use_photoguard", String(usePhotoguard));
+      // 단계별 스냅샷을 전부 보고 싶으면 조기종료(target_cosine)를 꺼서(-1)
+      // steps를 끝까지 채우도록 합니다. 꺼져있으면 기존처럼 0.5에서 조기종료합니다.
+      form.append("target_cosine", showAllSteps ? "-1" : "0.5");
+      form.append("snapshot_steps", snapshotSteps);
 
       const res = await fetch(`${BACKEND_URL}/protect`, {
         method: "POST",
@@ -125,7 +146,17 @@ export default function FullProtectPage() {
     } finally {
       setIsRunning(false);
     }
-  }, [selectedFile, epsilon, steps, usePhotoguard]);
+  }, [selectedFile, epsilon, steps, usePhotoguard, snapshotSteps, showAllSteps]);
+
+  // base64 이미지를 실제 파일로 다운로드합니다 (최종 결과 + 스텝별 스냅샷 공용).
+  const downloadImage = useCallback((base64: string, filename: string) => {
+    const link = document.createElement("a");
+    link.href = `data:image/png;base64,${base64}`;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }, []);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100">
@@ -238,6 +269,36 @@ uvicorn app.main:app --reload --port 8000`}
               />
               PhotoGuard도 같이 적용 {!health.photoguardAvailable && "(현재 사용 불가)"}
             </label>
+
+            {/* 단계별 미리보기(스냅샷) 옵션 */}
+            <label className="flex flex-col gap-1 text-xs text-neutral-400 sm:col-span-2">
+              단계별 미리보기를 찍을 스텝 (쉼표로 구분)
+              <input
+                type="text"
+                value={snapshotSteps}
+                onChange={(e) => setSnapshotSteps(e.target.value)}
+                placeholder="5,10,15,20,25,30"
+                className="rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1 text-neutral-200"
+              />
+              <span className="text-neutral-500">
+                예: &quot;5,10,15,20,25,30&quot; — 해당 스텝에 도달할 때마다 그 시점 사진을 같이 보여줍니다.
+              </span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-neutral-400">
+              <input
+                type="checkbox"
+                checked={showAllSteps}
+                onChange={(e) => setShowAllSteps(e.target.checked)}
+              />
+              전체 단계 다 보기 (조기 종료 끄기)
+            </label>
+            {!showAllSteps && (
+              <p className="text-xs text-amber-200/70 sm:col-span-3">
+                ⚠ 이 옵션을 끄면 목표 유사도(0.5) 이하로 떨어지는 즉시 멈추기 때문에, 그보다 늦은
+                단계(예: 25, 30)의 미리보기 사진은 못 받을 수 있어요. 요청한 스텝을 전부 보고
+                싶으면 위 체크박스를 켜두세요.
+              </p>
+            )}
           </div>
         )}
 
@@ -268,15 +329,27 @@ uvicorn app.main:app --reload --port 8000`}
             </div>
 
             <div>
-              <h2 className="mb-2 text-sm font-semibold text-neutral-300">보호된 사진</h2>
+              <h2 className="mb-2 text-sm font-semibold text-neutral-300">보호된 사진 (최종)</h2>
               <div className="flex min-h-[200px] items-center justify-center overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900">
                 {result ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={`data:image/png;base64,${result.protected_image_base64}`}
-                    alt="보호된 사진"
-                    className="w-full"
-                  />
+                  <div className="w-full">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`data:image/png;base64,${result.protected_image_base64}`}
+                      alt="보호된 사진"
+                      className="w-full"
+                    />
+                    <div className="p-2">
+                      <button
+                        onClick={() =>
+                          downloadImage(result.protected_image_base64, `protected_${fileName || "image"}.png`)
+                        }
+                        className="w-full rounded-md border border-neutral-700 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-emerald-500 hover:text-emerald-300"
+                      >
+                        ⬇ 보호된 사진 다운로드
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <p className="px-6 text-center text-xs text-neutral-500">
                     {isRunning ? "처리 중입니다..." : "보호 처리를 시작하면 여기에 결과가 표시됩니다."}
@@ -285,6 +358,50 @@ uvicorn app.main:app --reload --port 8000`}
               </div>
             </div>
           </div>
+        )}
+
+        {/* 단계별 미리보기(스냅샷) 갤러리 — 섭동이 스텝마다 점점 강해지는 과정을 비교해서 보여줍니다 */}
+        {result && result.snapshots.length > 0 && (
+          <section className="mt-8">
+            <h2 className="mb-3 text-sm font-semibold text-neutral-300">단계별 섭동 미리보기</h2>
+            <p className="mb-4 text-xs text-neutral-500">
+              스텝이 진행될수록 섭동이 누적되어 얼굴 인식 유사도가 점점 낮아집니다. 사진 아래
+              숫자는 그 시점의 각 모델별 코사인 유사도입니다(낮을수록 회피 효과가 큼).
+            </p>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              {result.snapshots
+                .slice()
+                .sort((a, b) => a.step - b.step)
+                .map((snap) => (
+                  <div key={snap.step} className="overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`data:image/png;base64,${snap.image_base64}`}
+                      alt={`스텝 ${snap.step} 미리보기`}
+                      className="w-full"
+                    />
+                    <div className="px-2 py-2">
+                      <p className="text-xs font-medium text-neutral-300">스텝 {snap.step}</p>
+                      <ul className="mt-1 space-y-0.5">
+                        {Object.entries(snap.face_cosine).map(([name, cos]) => (
+                          <li key={name} className="text-[10px] text-neutral-500">
+                            {name}: {cos.toFixed(3)}
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        onClick={() =>
+                          downloadImage(snap.image_base64, `protected_step_${snap.step}.png`)
+                        }
+                        className="mt-2 w-full rounded-md border border-neutral-700 px-2 py-1 text-[10px] font-medium text-neutral-300 hover:border-emerald-500 hover:text-emerald-300"
+                      >
+                        ⬇ 다운로드
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </section>
         )}
 
         {result && (

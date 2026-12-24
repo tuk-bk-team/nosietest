@@ -37,6 +37,35 @@ def main():
         help="이 코사인 유사도 이하로 떨어지면 조기 종료 (기본 0.5, 화질 보존용). "
         "--target-cosine -1 처럼 음수를 주면 steps를 끝까지 다 채웁니다.",
     )
+    parser.add_argument(
+        "--loss-type",
+        type=str,
+        default="cosine",
+        choices=["cosine", "l2"],
+        help="얼굴 인식 손실 함수 종류. cosine(기본, 지금까지 쓰던 방식) 또는 "
+        "l2(LowKey 논문과 같은 방식 - 코사인 유사도 대신 특징 공간 L2 거리를 직접 키움).",
+    )
+    parser.add_argument(
+        "--use-lpips",
+        action="store_true",
+        help="LowKey 논문의 LPIPS(지각적 유사도) 페널티를 추가합니다. "
+        "'pip install lpips' 필요, 없으면 자동으로 꺼지고 경고만 뜹니다.",
+    )
+    parser.add_argument(
+        "--lpips-weight",
+        type=float,
+        default=5.0,
+        help="LPIPS 페널티 가중치 (클수록 화질 보존을 더 중요하게 여김). --use-lpips일 때만 의미 있음.",
+    )
+    parser.add_argument(
+        "--snapshot-steps",
+        type=str,
+        default="",
+        help="쉼표로 구분한 스텝 번호들 (예: '5,10,15,20,25,30'). 해당 스텝에 도달할 "
+        "때마다 그 시점 사진을 results/snapshot_step_N.png로 같이 저장합니다. "
+        "target_cosine 조기종료가 먼저 걸리면 그 이후 스텝은 저장되지 않으니, "
+        "전체 단계를 다 보고 싶으면 --target-cosine -1도 같이 주세요.",
+    )
     parser.add_argument("--outdir", type=str, default="results", help="결과 저장 폴더")
     args = parser.parse_args()
 
@@ -62,9 +91,11 @@ def main():
         print("\n[2/3] --no-photoguard 옵션으로 PhotoGuard 단계는 건너뜁니다.")
 
     target_cosine = None if args.target_cosine < 0 else args.target_cosine
+    snapshot_steps = [int(s.strip()) for s in args.snapshot_steps.split(",") if s.strip()]
     print(
         f"\n[3/3] 결합 공격 실행 중 (epsilon={args.epsilon}, steps={args.steps}, "
-        f"target_cosine={target_cosine})..."
+        f"target_cosine={target_cosine}, loss_type={args.loss_type}, use_lpips={args.use_lpips}, "
+        f"snapshot_steps={snapshot_steps})..."
     )
     result = craft_combined_protection(
         original_img=img,
@@ -73,10 +104,18 @@ def main():
         epsilon=args.epsilon,
         steps=args.steps,
         target_cosine=target_cosine,
+        loss_type=args.loss_type,
+        use_lpips=args.use_lpips,
+        lpips_weight=args.lpips_weight,
+        snapshot_steps=snapshot_steps,
     )
 
     out_path = os.path.join(args.outdir, "combined_protected.png")
     result.protected_image.save(out_path)
+    for snap in result.snapshots:
+        snap_path = os.path.join(args.outdir, f"snapshot_step_{snap['step']}.png")
+        snap["image"].save(snap_path)
+        print(f"  -> 스냅샷 저장됨: {snap_path} (코사인: {snap['face_cosine']})")
 
     print("\n" + "=" * 60)
     print("결과 요약")
@@ -87,6 +126,11 @@ def main():
         print(f"[PhotoGuard] latent L2 거리: {result.photoguard_latent_distance:.4f} (클수록 편집 방해 효과)")
     else:
         print("[PhotoGuard] 적용 안 됨")
+    print(f"손실 함수: {result.loss_type}")
+    if result.lpips_used:
+        print(f"[LPIPS] 지각적 거리: {result.lpips_distance:.4f} (작을수록 화질 보존이 잘 된 것)")
+    else:
+        print("[LPIPS] 적용 안 됨")
     print(f"전체 사진 PSNR/SSIM: {result.psnr:.2f} dB / {result.ssim:.4f}")
     if result.warnings:
         print("경고:")

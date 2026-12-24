@@ -4,9 +4,12 @@
 torch
 torchvision
 facenet-pytorch
+insightface  # ArcFace, CosFace 등 강력한 얼굴 인식 모델 (torch 호환)
+deepface     # DeepFace 얼굴 인식 검증 (VGG-Face, ArcFace, FaceNet 모델)
 pillow
 numpy>=2.0,<3   # 안 박아두면 pip가 오래된 numpy(1.26.4)로 내려가며 소스 빌드를 시도해서 느려짐
 scikit-image
+lpips   # LowKey 논문의 LPIPS 지각적 유사도 페널티용
 
 # --- PhotoGuard (생성모델 편집 방해) 용. HuggingFace 접속이 막혀있으면
 # 이 부분이 실패할 수 있지만, 나머지(앙상블 공격)는 정상 동작합니다. ---

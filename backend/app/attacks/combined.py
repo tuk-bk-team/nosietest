@@ -41,6 +41,8 @@ from facenet_pytorch import MTCNN
 from app.attacks.recognition_ensemble import (
     compute_original_embeddings,
     ensemble_cosine_loss,
+    ensemble_feature_distance_loss,
+    ensemble_angular_loss,
     gaussian_blur_image,
     make_gaussian_kernel,
 )
@@ -64,6 +66,10 @@ class CombinedResult:
     photoguard_latent_distance: Optional[float] = None
     psnr: float = 0.0
     ssim: float = 0.0
+    loss_type: str = "cosine"              # 이번 공격에 실제로 쓰인 손실 함수 종류
+    lpips_used: bool = False               # LPIPS 페널티가 실제로 적용됐는지
+    lpips_distance: Optional[float] = None  # 최종 LPIPS 지각적 거리 (작을수록 화질 보존이 잘 된 것)
+    snapshots: List[dict] = field(default_factory=list)  # [{"step": int, "image": PIL.Image, "face_cosine": {...}}, ...]
     warnings: List[str] = field(default_factory=list)
 
 
@@ -91,6 +97,25 @@ def _tensor_pm1_to_pil(tensor: torch.Tensor) -> Image.Image:
     return Image.fromarray(arr)
 
 
+def _try_load_lpips(device: str = "cpu"):
+    """
+    LowKey 논문의 "loss = feature distance - LPIPS" 중 LPIPS(지각적 유사도) 항을
+    쓰고 싶을 때 불러옵니다. VAE와 같은 패턴으로 - 실패해도 None을 돌려줘서
+    파이프라인이 안 죽고 "LPIPS 없이" 계속 진행하도록 합니다.
+    """
+    try:
+        import lpips
+    except ImportError:
+        return None
+    try:
+        fn = lpips.LPIPS(net="alex").to(device)
+        for p in fn.parameters():
+            p.requires_grad_(False)
+        return fn.eval()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def craft_combined_protection(
     original_img: Image.Image,
     face_models: List[FaceModel],
@@ -102,19 +127,43 @@ def craft_combined_protection(
     vae_weight: float = 1.0,
     use_smoothing: bool = True,
     target_cosine: Optional[float] = 0.5,
+    loss_type: str = "cosine",
+    use_lpips: bool = False,
+    lpips_weight: float = 5.0,
+    snapshot_steps: Optional[List[int]] = None,
+    attack_type: str = "pgd",  # Phase 6: "pgd" 또는 "cw"
+    c_constant: float = 100.0,  # C&W 상수
+    lr_cw: float = 0.01,  # C&W 학습률
 ) -> CombinedResult:
     """
     target_cosine: 각 모델의 코사인 유사도가 전부 이 값 이하로 떨어지면 steps를
-    다 채우지 않고 조기 종료합니다 (기본 0.5 - 상용 얼굴 인식 시스템은 대체로
-    이보다 높으면 "같은 사람"으로 판단하기 때문에, 이 이하면 이미 충분히 회피된
-    것으로 봅니다). None으로 주면 옛날처럼 steps를 끝까지 채웁니다.
+    다 채우지 않고 조기 종료합니다 (기본 0.5). None으로 주면 steps를 끝까지 채웁니다.
 
-    왜 필요한가: 코사인 유사도를 0에 가깝게 밀어붙일수록 섭동이 커져서 "필요
-    이상으로" 화질이 깨집니다 (특히 저해상도 사진의 작은 얼굴 크롭에서는 눈에
-    확연히 보일 정도로). 목표치만 넘기면 바로 멈추는 게 화질/효과의 균형에
-    더 유리합니다.
+    loss_type: "cosine"(기본) 또는 "l2"(LowKey 논문 방식 - 특징 공간 L2 거리).
+
+    use_lpips / lpips_weight: True로 켜면 LowKey의 LPIPS 지각적 페널티를 추가합니다.
+
+    snapshot_steps: 예) [5, 10, 15, 20, 25, 30] - 이 스텝들에 도달했을 때마다
+    "그 시점까지 섭동이 적용된 사진"을 따로 저장해둡니다 (최종 결과와 별개로
+    CombinedResult.snapshots에 담겨 나갑니다). target_cosine 조기종료가 그
+    전에 걸리면, 그 이후 스텝은 저장되지 않습니다 - 전체 단계를 다 보고
+    싶으면 target_cosine을 None(또는 음수)으로 꺼서 steps를 끝까지 채우세요.
     """
     warnings: List[str] = []
+    if loss_type == "cosine":
+        loss_fn = ensemble_cosine_loss
+    elif loss_type == "l2":
+        loss_fn = ensemble_feature_distance_loss
+    elif loss_type == "angular":
+        loss_fn = ensemble_angular_loss
+    else:
+        loss_fn = ensemble_cosine_loss  # 기본값
+    snapshot_steps_set = set(snapshot_steps) if snapshot_steps else set()
+    snapshots: List[dict] = []
+
+    lpips_fn = _try_load_lpips() if use_lpips else None
+    if use_lpips and lpips_fn is None:
+        warnings.append("LPIPS 패키지/가중치를 불러오지 못해 LPIPS 페널티 없이 진행했습니다 ('pip install lpips'로 설치해보세요).")
 
     if mtcnn is None:
         mtcnn = MTCNN(image_size=160, margin=20, post_process=True)
@@ -129,7 +178,41 @@ def craft_combined_protection(
 
     # --- 3) 섭동(delta) 준비 ---
     delta = torch.zeros_like(working_tensor, requires_grad=True)
-    step_size = max(epsilon / 12, 0.003)
+
+    # Phase 5/6/7: 공격 방식 선택
+    if attack_type == "pgd":
+        # Phase 5: PGD 공격 (step_size 증가 + 모멘텀)
+        step_size = max(epsilon / 6, 0.005)
+        momentum = 0.9
+        momentum_buffer = torch.zeros_like(working_tensor)
+        use_pgd = True
+        use_cw = False
+        use_whitebox = False
+    elif attack_type == "cw":
+        # Phase 6: C&W 공격 (강화 L-BFGS 변형)
+        momentum = 0.99
+        momentum_buffer = torch.zeros_like(working_tensor)
+        use_pgd = False
+        use_cw = True
+        use_whitebox = False
+        print(f"  [C&W Enhanced] c_constant={c_constant}, lr={lr_cw}, momentum=0.99")
+    elif attack_type == "whitebox-angular":
+        # Phase 7: White-box Angular Attack (ArcFace 전용)
+        step_size = max(epsilon / 4, 0.01)  # 더 큰 step_size
+        momentum = 0.95  # 높은 모멘텀
+        momentum_buffer = torch.zeros_like(working_tensor)
+        use_pgd = False
+        use_cw = False
+        use_whitebox = True
+        print(f"  [White-box Angular] Embedding 공간 직접 공략, epsilon={epsilon}, step_size={step_size:.4f}")
+    else:
+        use_pgd = True
+        use_cw = False
+        use_whitebox = False
+        step_size = max(epsilon / 6, 0.005)
+        momentum = 0.9
+        momentum_buffer = torch.zeros_like(working_tensor)
+
     gaussian_kernel = make_gaussian_kernel(window=7, sigma=3.0) if use_smoothing else None
 
     # --- 4) 원본 기준값들 미리 계산 (공격 전 상태) ---
@@ -149,10 +232,6 @@ def craft_combined_protection(
         warnings.append("PhotoGuard(VAE)를 불러오지 못해 앙상블 얼굴 인식 공격만 적용했습니다.")
 
     # --- 5) 결합 최적화 루프 ---
-    # PhotoGuard(VAE)가 켜져 있으면 스텝당 시간이 꽤 걸릴 수 있어서(CPU에서 512x512
-    # 인코딩+역전파), 매 스텝마다 진행률/소요시간을 찍습니다 - 그래야 "멈춘 것처럼
-    # 보여서" 중간에 취소하는 일이 없습니다. VAE 없이 앙상블만 할 때는 원래처럼
-    # 10스텝마다만 찍습니다(그만큼 빨라서 로그가 너무 많이 찍히는 걸 막기 위함).
     print_every = 1 if vae is not None else 10
     for step in range(steps):
         step_t0 = time.time()
@@ -161,7 +240,7 @@ def craft_combined_protection(
         # ① 얼굴 인식 앙상블 손실 (미분 가능한 슬라이싱 + 리사이즈)
         face_region = adv[:, :, y1:y2, x1:x2]
         face_160 = F.interpolate(face_region, size=(160, 160), mode="bilinear", align_corners=False)
-        loss_face, per_model_cos = ensemble_cosine_loss(face_160, original_embeddings, face_models, gaussian_kernel)
+        loss_face, per_model_cos = loss_fn(face_160, original_embeddings, face_models, gaussian_kernel)
 
         total_loss = face_weight * loss_face
 
@@ -173,19 +252,63 @@ def craft_combined_protection(
             loss_vae = -vae_distance  # 거리를 최대화 = loss는 최소화
             total_loss = total_loss + vae_weight * loss_vae
 
+        # ③ LPIPS 지각적 유사도 페널티 (켜져 있을 때만)
+        if lpips_fn is not None:
+            lpips_dist = lpips_fn(working_tensor, adv).squeeze()
+            total_loss = total_loss + lpips_weight * lpips_dist
+
         for fm in face_models:
             fm.model.zero_grad(set_to_none=True)
         if vae is not None:
             vae.zero_grad(set_to_none=True)
+        if lpips_fn is not None:
+            lpips_fn.zero_grad(set_to_none=True)
         if delta.grad is not None:
             delta.grad.zero_()
         total_loss.backward()
 
         with torch.no_grad():
             grad = delta.grad.detach()
-            delta -= step_size * grad.sign()
+
+            if use_pgd:
+                # Phase 5: PGD 모멘텀 적용
+                momentum_buffer = momentum * momentum_buffer + grad.sign()
+                delta -= step_size * momentum_buffer
+            elif use_cw:
+                # Phase 6: C&W 공격 (강화 버전)
+                # L2 정규화 + 정규화된 gradient 사용
+                grad_norm = torch.norm(grad) + 1e-8
+                grad_normalized = grad / grad_norm
+
+                # L2 페널티 항
+                l2_term = (2.0 / c_constant) * delta
+
+                # 결합된 그래디언트
+                grad_combined = grad_normalized + l2_term
+
+                # 모멘텀과 큰 학습률 사용
+                momentum_buffer = momentum * momentum_buffer + grad_combined
+                delta -= (lr_cw * 0.5) * momentum_buffer
+
+            elif use_whitebox:
+                # Phase 7: White-box Angular Attack
+                # Embedding 공간의 각도를 최대화하기 위해 큰 step size 사용
+                momentum_buffer = momentum * momentum_buffer + grad.sign()
+                delta -= step_size * momentum_buffer
+
             delta.clamp_(-epsilon, epsilon)
         delta.requires_grad_(True)
+
+        # 요청받은 스텝 번호에 도달했으면, 지금 시점의 사진을 따로 떠둡니다
+        if (step + 1) in snapshot_steps_set:
+            with torch.no_grad():
+                snap_adv = torch.clamp(working_tensor + delta, -1.0, 1.0)
+                snap_img = _tensor_pm1_to_pil(snap_adv).resize(original_img.size, Image.BILINEAR)
+            snapshots.append({
+                "step": step + 1,
+                "image": snap_img,
+                "face_cosine": dict(per_model_cos),
+            })
 
         step_elapsed = time.time() - step_t0
         if (step + 1) % print_every == 0 or step == steps - 1:
@@ -193,6 +316,8 @@ def craft_combined_protection(
             extra = ""
             if vae is not None:
                 extra = f" | latent 거리: {vae_distance.item():.4f}"
+            if lpips_fn is not None:
+                extra += f" | LPIPS: {lpips_dist.item():.4f}"
             remaining = (steps - step - 1) * step_elapsed
             print(
                 f"  [combined] step {step + 1:3d}/{steps} | {cos_str}{extra} "
@@ -200,7 +325,6 @@ def craft_combined_protection(
             )
 
         # 목표 코사인 유사도 이하로 떨어졌으면 더 돌리지 않고 멈춥니다
-        # (불필요하게 더 공격해서 화질만 깎아먹는 걸 막기 위함).
         if target_cosine is not None and max(per_model_cos.values()) <= target_cosine:
             msg = (
                 f"목표 코사인 유사도({target_cosine:.2f}) 이하로 떨어져 "
@@ -225,6 +349,10 @@ def craft_combined_protection(
             final_latent = vae.encode(final_vae_input).latent_dist.mean
             photoguard_latent_distance = F.mse_loss(final_latent, original_latent_mean).item()
 
+        final_lpips_distance = None
+        if lpips_fn is not None:
+            final_lpips_distance = lpips_fn(working_tensor, final_adv).squeeze().item()
+
     protected_working_img = _tensor_pm1_to_pil(final_adv)
     # 작업 해상도 -> 원본 해상도로 다시 확대 (원본 크기 그대로 최종 결과물 제공)
     protected_full_img = protected_working_img.resize(original_img.size, Image.BILINEAR)
@@ -242,5 +370,9 @@ def craft_combined_protection(
         photoguard_latent_distance=photoguard_latent_distance,
         psnr=psnr,
         ssim=ssim,
+        loss_type=loss_type,
+        lpips_used=(lpips_fn is not None),
+        lpips_distance=final_lpips_distance,
+        snapshots=snapshots,
         warnings=warnings,
     )

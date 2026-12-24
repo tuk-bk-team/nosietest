@@ -133,6 +133,12 @@ export default function Home() {
         >
           → 앙상블 + PhotoGuard 실제 적용 (백엔드 연동)
         </a>
+        <a
+          href="/epsilon-sweep"
+          className="ml-2 mt-3 inline-block rounded-lg border border-violet-800 bg-violet-950/40 px-3 py-1.5 text-xs font-medium text-violet-200 hover:border-violet-600"
+        >
+          → epsilon 스윕 + 얼굴 인식 테스트 데이터셋
+        </a>
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-8">

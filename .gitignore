@@ -15,3 +15,15 @@ __pycache__/
 .DS_Store
 node_modules/
 .next/
+
+# 개인정보 보호: 얼굴 사진과 이미지가 들어간 결과물은 올리지 않음 (공개 저장소)
+보호사진/
+test_results/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+phase_images_data.json
+Phase_1-7_Results_Presentation.html
+.claude/
+보호사진/

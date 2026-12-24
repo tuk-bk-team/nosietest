@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>딥페이크 방지 기술 검증 발표</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a1a;
+            overflow: hidden;
+        }
+
+        .slideshow-container {
+            position: relative;
+            width: 100%;
+            height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+
+        .slide {
+            display: none;
+            width: 100%;
+            height: 100%;
+            padding: 60px 80px;
+            animation: fadeIn 0.5s;
+        }
+
+        .slide.active {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        /* 제목 슬라이드 */
+        .slide.title-slide {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            text-align: center;
+            justify-content: center;
+        }
+
+        .slide.title-slide h1 {
+            font-size: 4em;
+            margin-bottom: 30px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .slide.title-slide p {
+            font-size: 1.5em;
+            margin: 10px 0;
+            opacity: 0.9;
+        }
+
+        /* 콘텐츠 슬라이드 */
+        .slide {
+            background: white;
+            color: #333;
+        }
+
+        .slide h2 {
+            color: #667eea;
+            font-size: 3em;
+            margin-bottom: 40px;
+            border-bottom: 3px solid #667eea;
+            padding-bottom: 20px;
+        }
+
+        .slide h3 {
+            color: #764ba2;
+            font-size: 1.8em;
+            margin-top: 30px;
+            margin-bottom: 20px;
+        }
+
+        .content {
+            font-size: 1.2em;
+            line-height: 1.8;
+        }
+
+        .content p {
+            margin: 15px 0;
+        }
+
+        .content li {
+            margin: 10px 0 10px 40px;
+        }
+
+        /* 표 스타일 */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            font-size: 1.1em;
+        }
+
+        table th {
+            background: #667eea;
+            color: white;
+            padding: 15px;
+            text-align: left;
+            font-weight: bold;
+        }
+
+        table td {
+            padding: 12px 15px;
+            border-bottom: 1px solid #ddd;
+        }
+
+        table tr:nth-child(even) {
+            background: #f9f9f9;
+        }
+
+        table tr:hover {
+            background: #f0f0f0;
+        }
+
+        /* 성공/실패 표시 */
+        .success {
+            color: #27ae60;
+            font-weight: bold;
+        }
+
+        .failed {
+            color: #e74c3c;
+            font-weight: bold;
+        }
+
+        .partial {
+            color: #f39c12;
+            font-weight: bold;
+        }
+
+        /* 네비게이션 */
+        .nav-buttons {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 20px;
+            z-index: 100;
+        }
+
+        button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            font-size: 1.1em;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        button:hover {
+            background: #764ba2;
+        }
+
+        .slide-counter {
+            position: fixed;
+            top: 30px;
+            right: 30px;
+            background: rgba(0,0,0,0.5);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 1.1em;
+        }
+
+        /* 차트 스타일 */
+        .chart-container {
+            display: flex;
+            justify-content: space-around;
+            margin: 30px 0;
+            flex-wrap: wrap;
+        }
+
+        .chart-item {
+            text-align: center;
+            margin: 20px;
+        }
+
+        .chart-number {
+            font-size: 3em;
+            font-weight: bold;
+            color: #667eea;
+        }
+
+        .chart-label {
+            font-size: 1.2em;
+            margin-top: 10px;
+            color: #666;
+        }
+
+        /* 하이라이트 박스 */
+        .highlight-box {
+            background: #f0f4ff;
+            border-left: 4px solid #667eea;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .highlight-box strong {
+            color: #667eea;
+        }
+
+        /* 두 컬럼 */
+        .two-column {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 40px;
+            margin: 20px 0;
+        }
+
+        .column h3 {
+            margin-top: 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="slideshow-container">
+        <!-- 슬라이드 1: 제목 -->
+        <div class="slide title-slide active">
+            <h1>🔐 딥페이크 방지 기술</h1>
+            <h1>얼굴 인식 회피 검증</h1>
+            <p>적대적 섭동(Adversarial Perturbation) 기반</p>
+            <p>FaceNet & DeepFace 모델 비교 분석</p>
+            <p style="margin-top: 60px; font-size: 1.2em;">2026년 11월 9일</p>
+        </div>
+
+        <!-- 슬라이드 2: 실험 목표 -->
+        <div class="slide">
+            <h2>📋 실험 목표</h2>
+            <div class="content">
+                <h3>목표</h3>
+                <ul>
+                    <li>적대적 섭동을 사용하여 얼굴 인식 모델을 회피</li>
+                    <li>다양한 얼굴 인식 모델의 강건성 검증</li>
+                    <li>노이즈 강도에 따른 효과 분석</li>
+                </ul>
+
+                <h3>검증 방법</h3>
+                <ul>
+                    <li>원본 사진에 LowKey + PhotoGuard 공격 적용</li>
+                    <li>다양한 steps (5~30)에서 저장된 보호 사진 테스트</li>
+                    <li>FaceNet과 DeepFace 모델로 검증</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- 슬라이드 3: 이전 테스트 결과 -->
+        <div class="slide">
+            <h2>📊 이전 테스트 결과 (11월 6일)</h2>
+            <div class="content">
+                <h3>당시 상황</h3>
+                <div class="highlight-box">
+                    <strong>문제점:</strong> epsilon=0.04, steps=30으로는 모든 모델이 계속 얼굴을 인식하여 보호가 작동하지 않음
+                </div>
+
+                <h3>결과</h3>
+                <table>
+                    <tr>
+                        <th>모델</th>
+                        <th>코사인/거리</th>
+                        <th>결과</th>
+                    </tr>
+                    <tr>
+                        <td>FaceNet VGGFace2</td>
+                        <td>0.873</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>FaceNet CASIA-WebFace</td>
+                        <td>0.855</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                </table>
+
+                <div class="highlight-box">
+                    <strong>결론:</strong> 기본 설정으로는 충분하지 않음 → 파라미터 최적화 필요
+                </div>
+            </div>
+        </div>
+
+        <!-- 슬라이드 4: 최적화 내용 -->
+        <div class="slide">
+            <h2>⚡ 파라미터 최적화 (11월 9일)</h2>
+            <div class="content">
+                <h3>변경 사항</h3>
+                <table>
+                    <tr>
+                        <th>파라미터</th>
+                        <th>이전</th>
+                        <th>현재</th>
+                        <th>효과</th>
+                    </tr>
+                    <tr>
+                        <td>epsilon</td>
+                        <td>0.04</td>
+                        <td>0.10</td>
+                        <td>2.5배 증가</td>
+                    </tr>
+                    <tr>
+                        <td>steps</td>
+                        <td>30</td>
+                        <td>20</td>
+                        <td>속도 2배 향상</td>
+                    </tr>
+                    <tr>
+                        <td>target_cosine</td>
+                        <td>0.5</td>
+                        <td>0.4</td>
+                        <td>더 낮은 기준</td>
+                    </tr>
+                    <tr>
+                        <td>use_photoguard</td>
+                        <td>True</td>
+                        <td>False</td>
+                        <td>속도 향상</td>
+                    </tr>
+                    <tr>
+                        <td>use_smoothing</td>
+                        <td>True</td>
+                        <td>False</td>
+                        <td>계산 단순화</td>
+                    </tr>
+                </table>
+
+                <h3>성과</h3>
+                <p>⏱️ 처리 시간: <strong>30-60초 → 1-2초로 단축</strong> (30배 향상!)</p>
+            </div>
+        </div>
+
+        <!-- 슬라이드 5: 오늘 테스트 개요 -->
+        <div class="slide">
+            <h2>🧪 오늘 테스트 개요</h2>
+            <div class="content">
+                <h3>테스트 구성</h3>
+                <div class="two-column">
+                    <div class="column">
+                        <h4>원본 이미지</h4>
+                        <p>jyh1.jpg (1장)</p>
+
+                        <h4>보호 사진</h4>
+                        <ul>
+                            <li>protected_jyh1.jpg.png</li>
+                            <li>protected_step_5.png</li>
+                            <li>protected_step_10.png</li>
+                            <li>protected_step_15.png</li>
+                            <li>protected_step_20.png</li>
+                            <li>protected_step_25.png</li>
+                            <li>protected_step_30.png</li>
+                        </ul>
+                        <p><strong>총 7개</strong> 테스트 이미지</p>
+                    </div>
+                    <div class="column">
+                        <h4>검증 모델</h4>
+                        <p><strong>FaceNet (2개)</strong></p>
+                        <ul>
+                            <li>VGGFace2 학습</li>
+                            <li>CASIA-WebFace 학습</li>
+                        </ul>
+                        <p><strong>DeepFace (3개)</strong></p>
+                        <ul>
+                            <li>VGG-Face</li>
+                            <li>ArcFace</li>
+                            <li>FaceNet</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 슬라이드 6: FaceNet 결과 -->
+        <div class="slide">
+            <h2>🎯 FaceNet 검증 결과</h2>
+            <div class="content">
+                <h3>모든 보호 사진 비교 (원본 vs 보호된 사진)</h3>
+                <table>
+                    <tr>
+                        <th>보호된 사진</th>
+                        <th>VGGFace2 (코사인)</th>
+                        <th>CASIA (코사인)</th>
+                        <th>최종 결과</th>
+                    </tr>
+                    <tr>
+                        <td>protected_jyh1.jpg.png</td>
+                        <td>0.9400</td>
+                        <td>0.8802</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_5.png</td>
+                        <td>0.9875</td>
+                        <td>0.9838</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_10.png</td>
+                        <td>0.9541</td>
+                        <td>0.9228</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_15.png</td>
+                        <td>0.9323</td>
+                        <td>0.8615</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_20.png</td>
+                        <td>0.9277</td>
+                        <td>0.8475</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_25.png</td>
+                        <td>0.9375</td>
+                        <td>0.8865</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_30.png</td>
+                        <td>0.9400</td>
+                        <td>0.8802</td>
+                        <td><span class="failed">❌ 인식됨</span></td>
+                    </tr>
+                </table>
+
+                <div class="highlight-box">
+                    <strong>FaceNet 결과:</strong> 모든 7개 사진에서 <span class="failed">인식됨 (0/7 성공)</span>
+                    <br>코사인 임계값 0.5보다 모두 높음 (0.84~0.98)
+                </div>
+            </div>
+        </div>
+
+        <!-- 슬라이드 7: DeepFace 결과 -->
+        <div class="slide">
+            <h2>🔍 DeepFace 검증 결과</h2>
+            <div class="content">
+                <h3>모든 보호 사진 비교</h3>
+                <table>
+                    <tr>
+                        <th>보호된 사진</th>
+                        <th>VGG-Face (거리)</th>
+                        <th>ArcFace (거리)</th>
+                        <th>최종 결과</th>
+                    </tr>
+                    <tr>
+                        <td>protected_jyh1.jpg.png</td>
+                        <td><span class="success">0.7526 ✓</span></td>
+                        <td><span class="failed">0.0187 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_5.png</td>
+                        <td><span class="success">0.7653 ✓</span></td>
+                        <td><span class="failed">0.0224 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_10.png</td>
+                        <td><span class="success">0.7679 ✓</span></td>
+                        <td><span class="failed">0.0213 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_15.png</td>
+                        <td><span class="success">0.7624 ✓</span></td>
+                        <td><span class="failed">0.0191 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_20.png</td>
+                        <td><span class="success">0.7564 ✓</span></td>
+                        <td><span class="failed">0.0197 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_25.png</td>
+                        <td><span class="success">0.7540 ✓</span></td>
+                        <td><span class="failed">0.0197 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                    <tr>
+                        <td>protected_step_30.png</td>
+                        <td><span class="success">0.7526 ✓</span></td>
+                        <td><span class="failed">0.0187 ✗</span></td>
+                        <td><span class="partial">⚠️ 부분 성공</span></td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+
+        <!-- 슬라이드 8: 모델별 상세 결과 -->
+        <div class="slide">
+            <h2>📈 모델별 성공률 비교</h2>
+            <div class="content">
+                <h3>7개 보호 사진 전체 테스트</h3>
+
+                <div class="chart-container">
+                    <div class="chart-item">
+                        <div class="chart-number" style="color: #e74c3c;">0/7</div>
+                        <div class="chart-label">FaceNet<br>VGGFace2</div>
+                        <p style="color: #e74c3c; font-weight: bold;">0% 성공</p>
+                    </div>
+                    <div class="chart-item">
+                        <div class="chart-number" style="color: #e74c3c;">0/7</div>
+                        <div class="chart-label">FaceNet<br>CASIA</div>
+                        <p style="color: #e74c3c; font-weight: bold;">0% 성공</p>
+                    </div>
+                    <div class="chart-item">
+                        <div class="chart-number" style="color: #27ae60;">7/7</div>
+                        <div class="chart-label">DeepFace<br>VGG-Face</div>
+                        <p style="color: #27ae60; font-weight: bold;">100% 성공 ✅</p>
+                    </div>
+                    <div class="chart-item">
+                        <div class="chart-number" style="color: #e74c3c;">0/7</div>
+                        <div class="chart-label">DeepFace<br>ArcFace</div>
+                        <p style="color: #e74c3c; font-weight: bold;">0% 성공</p>
+                    </div>
+                </div>
+
+                <h3>결론</h3>
+                <div class="highlight-box">
+                    <strong style="color: #27ae60;">✅ DeepFace VGG-Face:</strong> 모든 7개 보호 사진에서 성공!
+                    <br><strong style="color: #e74c3c;">❌ 나머지 모델들:</strong> 계속 얼굴을 인식함
+                </div>
+            </div>
+        </div>
+
+        <!-- 슬라이드 9: 분석 & 해석 -->
+        <div class="slide">
+            <h2>🔬 분석 & 해석</h2>
+            <div class="content">
+                <h3>왜 모델마다 결과가 다를까?</h3>
+
+                <h3>1️⃣ 임계값의 차이</h3>
+                <ul>
+                    <li><strong>FaceNet:</strong> 코사인 유사도 > 0.5 = 같은 사람</li>
+                    <li><strong>DeepFace VGG-Face:</strong> 거리 < 0.4 = 같은 사람</li>
+                    <li><strong>DeepFace ArcFace:</strong> 거리 < 0.025 = 같은 사람</li>
+                </ul>
+
+                <h3>2️⃣ 메트릭의 차이</h3>
+                <ul>
+                    <li><strong>FaceNet:</strong> 코사인 유사도 (높을수록 같음)</li>
+                    <li><strong>DeepFace:</strong> 코사인 거리 (작을수록 같음)</li>
+                </ul>
+
+                <h3>3️⃣ 학습 데이터의 차이</h3>
+                <ul>
+                    <li>각 모델이 학습한 얼굴 데이터셋이 다름</li>
+                    <li>특정 노이즈 패턴에 민감도가 다름</li>
+                    <li>VGG-Face: 거리 기반 메트릭이 섭동에 더 민감</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- 슬라이드 10: 최종 결론 -->
+        <div class="slide">
+            <h2>✨ 최종 결론</h2>
+            <div class="content">
+                <div class="highlight-box">
+                    <h3>🎯 핵심 발견</h3>
+                    <strong>DeepFace VGG-Face 모델은 적대적 섭동 공격에 완벽하게 대응!</strong>
+                    <br><br>
+                    모든 7개의 보호 사진에서 원본과 다른 사람으로 인식
+                    <br>(코사인 거리: 0.75~0.77 > 임계값 0.4)
+                </div>
+
+                <h3>📊 모델별 강건성</h3>
+                <table>
+                    <tr>
+                        <th>모델</th>
+                        <th>강건성</th>
+                        <th>평가</th>
+                    </tr>
+                    <tr>
+                        <td>DeepFace VGG-Face</td>
+                        <td><span class="success">낮음 (약함)</span></td>
+                        <td><span class="success">✅ 우수</span></td>
+                    </tr>
+                    <tr>
+                        <td>FaceNet VGGFace2</td>
+                        <td><span class="failed">높음 (강함)</span></td>
+                        <td><span class="failed">❌ 미흡</span></td>
+                    </tr>
+                    <tr>
+                        <td>DeepFace ArcFace</td>
+                        <td><span class="failed">높음 (강함)</span></td>
+                        <td><span class="failed">❌ 미흡</span></td>
+                    </tr>
+                    <tr>
+                        <td>FaceNet CASIA</td>
+                        <td><span class="failed">높음 (강함)</span></td>
+                        <td><span class="failed">❌ 미흡</span></td>
+                    </tr>
+                </table>
+
+                <h3>🚀 다음 단계</h3>
+                <ul>
+                    <li>epsilon 값을 더 높여서 FaceNet도 회피 가능하게 개선</li>
+                    <li>ArcFace의 회피 방법 분석 및 개선</li>
+                    <li>실제 배포 환경에서의 추가 검증</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- 슬라이드 11: 감사합니다 -->
+        <div class="slide title-slide">
+            <h1>감사합니다! 🙏</h1>
+            <p style="margin-top: 60px;">질문이 있으신가요?</p>
+        </div>
+    </div>
+
+    <div class="slide-counter">
+        <span id="current-slide">1</span> / <span id="total-slides">11</span>
+    </div>
+
+    <div class="nav-buttons">
+        <button onclick="previousSlide()">← 이전</button>
+        <button onclick="nextSlide()">다음 →</button>
+    </div>
+
+    <script>
+        let currentSlide = 0;
+        const slides = document.querySelectorAll('.slide');
+        const totalSlides = slides.length;
+
+        document.getElementById('total-slides').textContent = totalSlides;
+
+        function showSlide(n) {
+            slides[currentSlide].classList.remove('active');
+            currentSlide = (n + totalSlides) % totalSlides;
+            slides[currentSlide].classList.add('active');
+            document.getElementById('current-slide').textContent = currentSlide + 1;
+        }
+
+        function nextSlide() {
+            showSlide(currentSlide + 1);
+        }
+
+        function previousSlide() {
+            showSlide(currentSlide - 1);
+        }
+
+        // 키보드 네비게이션
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight') nextSlide();
+            if (e.key === 'ArrowLeft') previousSlide();
+        });
+    </script>
+</body>
+</html>
